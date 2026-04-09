@@ -1,0 +1,6 @@
+.DS_Store
+chat-with-audios/.DS_Store
+chat-with-audios/.venv/
+chat-with-audios/__pycache__/
+chat-with-audios/hf_cache/
+chat-with-audios/qdrant_storage/

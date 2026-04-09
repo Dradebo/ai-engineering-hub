@@ -5,6 +5,7 @@ from llama_index.llms.sambanovasystems import SambaNovaCloud
 from llama_index.llms.ollama import Ollama
 import assemblyai as aai
 from typing import List, Dict
+import whisper
 
 from llama_index.core.base.llms.types import (
     ChatMessage,
@@ -113,7 +114,9 @@ class RAG:
 
     def __init__(self,
                  retriever,
-                 llm_name = "Meta-Llama-3.1-405B-Instruct"
+                 llm_name = "Meta-Llama-3.1-405B-Instruct",
+                 llm_backend = "sambanova",  # new parameter: 'sambanova' or 'ollama'
+                 ollama_host = "http://localhost:11434"  # for custom Ollama host
                  ):
         
         system_msg = ChatMessage(
@@ -122,6 +125,8 @@ class RAG:
         )
         self.messages = [system_msg, ]
         self.llm_name = llm_name
+        self.llm_backend = llm_backend
+        self.ollama_host = ollama_host
         self.llm = self._setup_llm()
         self.retriever = retriever
         self.qa_prompt_tmpl_str = ("Context information is below.\n"
@@ -134,17 +139,21 @@ class RAG:
                                    )
 
     def _setup_llm(self):
-
-        return SambaNovaCloud(
-                        model=self.llm_name,
-                        temperature=0.7,
-                        context_window=100000,
-                    )
-
-        # return Ollama(model=self.llm_name,
-        #               temperature=0.7,
-        #               context_window=100000,
-        #             )
+        if self.llm_backend == "sambanova":
+            return SambaNovaCloud(
+                model=self.llm_name,
+                temperature=0.7,
+                context_window=100000,
+            )
+        elif self.llm_backend == "ollama":
+            return Ollama(
+                model=self.llm_name,
+                temperature=0.7,
+                context_window=100000,
+                base_url=self.ollama_host
+            )
+        else:
+            raise ValueError(f"Unknown llm_backend: {self.llm_backend}")
 
     def generate_context(self, query):
 
@@ -177,36 +186,17 @@ class RAG:
     #     self.messages.append(ChatMessage(role=MessageRole.ASSISTANT, content=message))
 
 class Transcribe:
-    def __init__(self, api_key: str):
-        """Initialize the Transcribe class with AssemblyAI API key."""
-        aai.settings.api_key = api_key
-        self.transcriber = aai.Transcriber()
+    def __init__(self, model_name: str = "base"):
+        """Initialize the Transcribe class with Whisper model."""
+        self.model = whisper.load_model(model_name)
         
-    def transcribe_audio(self, audio_path: str) -> List[Dict[str, str]]:
+    def transcribe_audio(self, audio_path: str):
         """
-        Transcribe an audio file and return speaker-labeled transcripts.
-        
+        Transcribe an audio file and return transcript.
         Args:
             audio_path: Path to the audio file
-            
         Returns:
-            List of dictionaries containing speaker and text information
+            List of dictionaries containing speaker and text information (no diarization)
         """
-        # Configure transcription with speaker labels
-        config = aai.TranscriptionConfig(
-            speaker_labels=True,
-            speakers_expected=2  # Adjust this based on your needs
-        )
-        
-        # Transcribe the audio
-        transcript = self.transcriber.transcribe(audio_path, config=config)
-        
-        # Extract speaker utterances
-        speaker_transcripts = []
-        for utterance in transcript.utterances:
-            speaker_transcripts.append({
-                "speaker": f"Speaker {utterance.speaker}",
-                "text": utterance.text
-            })
-            
-        return speaker_transcripts
+        result = self.model.transcribe(audio_path)
+        return [{"speaker": "Speaker", "text": result["text"]}]

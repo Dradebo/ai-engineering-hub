@@ -27,6 +27,24 @@ def reset_chat():
 with st.sidebar:
     st.header("Add your audio file!")
     
+    # LLM backend selection
+    st.subheader("LLM Backend")
+    llm_backend = st.selectbox("Choose LLM backend", ["sambanova", "ollama"], index=0)
+    if llm_backend == "ollama":
+        llm_name = st.text_input("Ollama Model Name", value="llama3")
+        ollama_host = st.text_input("Ollama Host", value="http://localhost:11434")
+    else:
+        llm_name = st.text_input("SambaNova Model Name", value="Meta-Llama-3.1-405B-Instruct")
+        ollama_host = None
+
+    # Whisper model selection
+    st.subheader("Transcription Model (Whisper)")
+    whisper_model = st.selectbox(
+        "Choose Whisper model size",
+        ["tiny", "base", "small", "medium", "large", "large-v2", "large-v3"],
+        index=1
+    )
+    
     uploaded_file = st.file_uploader("Choose your audio file", type=["mp3", "wav", "m4a"])
 
     if uploaded_file:
@@ -37,18 +55,18 @@ with st.sidebar:
                 with open(file_path, "wb") as f:
                     f.write(uploaded_file.getvalue())
                 
-                file_key = f"{session_id}-{uploaded_file.name}"
-                st.write("Transcribing with AssemblyAI and storing in vector database...")
+                file_key = f"{session_id}-{uploaded_file.name}-{llm_backend}-{llm_name}-{whisper_model}"
+                st.write(f"Transcribing with Whisper ({whisper_model}) and storing in vector database...")
 
                 if file_key not in st.session_state.get('file_cache', {}):
-                    # Initialize transcriber
-                    transcriber = Transcribe(api_key=os.getenv("ASSEMBLYAI_API_KEY"))
+                    # Initialize transcriber (Whisper)
+                    transcriber = Transcribe(model_name=whisper_model)
                     
-                    # Get speaker-labeled transcripts
+                    # Get transcript
                     transcripts = transcriber.transcribe_audio(file_path)
                     st.session_state.transcripts = transcripts
                     
-                    # Each speaker segment becomes a separate document for embedding
+                    # Each transcript becomes a separate document for embedding
                     documents = [f"Speaker {t['speaker']}: {t['text']}" for t in transcripts]
 
                     # embed data    
@@ -67,7 +85,10 @@ with st.sidebar:
                     retriever = Retriever(vector_db=qdrant_vdb, embeddata=embeddata)
 
                     # set up rag
-                    query_engine = RAG(retriever=retriever, llm_name="DeepSeek-R1-Distill-Llama-70B")
+                    rag_kwargs = dict(retriever=retriever, llm_name=llm_name, llm_backend=llm_backend)
+                    if llm_backend == "ollama":
+                        rag_kwargs["ollama_host"] = ollama_host
+                    query_engine = RAG(**rag_kwargs)
                     st.session_state.file_cache[file_key] = query_engine
                 else:
                     query_engine = st.session_state.file_cache[file_key]
@@ -78,7 +99,7 @@ with st.sidebar:
                 # Display audio player
                 st.audio(uploaded_file)
                 
-                # Display speaker-labeled transcript
+                # Display transcript
                 st.subheader("Transcript")
                 with st.expander("Show full transcript", expanded=True):
                     for t in st.session_state.transcripts:
@@ -91,10 +112,27 @@ with st.sidebar:
 col1, col2 = st.columns([6, 1])
 
 with col1:
+    # Robustly resolve asset paths
+    assets_dir = os.path.join(os.path.dirname(__file__), "assets")
+    assemblyai_path = os.path.join(assets_dir, "Assemblyai.png")
+    deepseek_path = os.path.join(assets_dir, "deep-seek.png")
+    
+    def get_image_base64(path):
+        try:
+            with open(path, "rb") as f:
+                return base64.b64encode(f.read()).decode()
+        except Exception:
+            return None
+    
+    assemblyai_b64 = get_image_base64(assemblyai_path)
+    deepseek_b64 = get_image_base64(deepseek_path)
+    
     st.markdown("""
-    # RAG over Audio powered by <img src="data:image/png;base64,{}" width="200" style="vertical-align: -15px; padding-right: 10px;">  and <img src="data:image/png;base64,{}" width="200" style="vertical-align: -5px; padding-left: 10px;">
-""".format(base64.b64encode(open("assets/Assemblyai.png", "rb").read()).decode(),
-           base64.b64encode(open("assets/deep-seek.png", "rb").read()).decode()), unsafe_allow_html=True)
+    # RAG over Audio powered by {assemblyai_img} and {deepseek_img}
+    """.format(
+        assemblyai_img=(f'<img src="data:image/png;base64,{assemblyai_b64}" width="200" style="vertical-align: -15px; padding-right: 10px;">' if assemblyai_b64 else "<b>AssemblyAI</b>"),
+        deepseek_img=(f'<img src="data:image/png;base64,{deepseek_b64}" width="200" style="vertical-align: -5px; padding-left: 10px;">' if deepseek_b64 else "<b>DeepSeek</b>")
+    ), unsafe_allow_html=True)
 
 with col2:
     st.button("Clear ↺", on_click=reset_chat)
